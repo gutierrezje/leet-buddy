@@ -1,11 +1,14 @@
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@/test/test-utils';
+import { act, render, renderHook, screen, waitFor } from '@/test/test-utils';
 import App from './App';
+import { HINT_PROMPTS } from './config';
+import { useChatSession } from './hooks/useChatSession';
 import {
   advanceInterviewStage,
   buildFinalAssessmentSummary,
   createInterviewSession,
+  finalizeInterviewSession,
   getInterviewSessionKey,
   recordInterviewEvidence,
 } from './interviewRubric';
@@ -313,6 +316,35 @@ describe('Interview LLM state transitions', () => {
     mockInteractionsCreate.mockResolvedValue({});
   });
 
+  it('rebuilds active interview memory from evidence when a saved checklist is stale', async () => {
+    const session = recordInterviewEvidence(createInterviewSession('two-sum'), [
+      { kind: 'approach_selected', snippet: 'Hash map' },
+      { kind: 'approach_rejected', snippet: 'Sorting' },
+      { kind: 'optimization_discussed', snippet: 'Use one pass.' },
+    ]);
+    // Prior versions treated a rejected alternative as the latest choice
+    // and jumped to review on any optimization discussion.
+    session.derivedState.approachSummary.selected = 'Sorting';
+    session.derivedState.stage = 'after_coding';
+    session.derivedState.stageLabel = 'After Coding';
+    installChromeMocks(createBaseStorage(session));
+    queueChatResponses([makeTextResponse('What will you store?')]);
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Interview' }));
+    expect(await screen.findByText('Before Coding')).toBeInTheDocument();
+    expect(screen.getByText('Chosen approach: Hash map')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Chat' }));
+    await user.type(
+      screen.getByPlaceholderText('Ask a question...'),
+      'Ready.{enter}'
+    );
+    await screen.findByText('What will you store?');
+    const prompt = mockSendMessage.mock.calls[0][0].message;
+    expect(prompt).toContain('Current interview state: Before Coding');
+    expect(prompt).toContain('Chosen approach: Hash map');
+  });
+
   it('records evidence and advances stages via LLM tool calls', async () => {
     const storageData = createBaseStorage();
     installChromeMocks(storageData);
@@ -524,5 +556,101 @@ describe('Interview LLM state transitions', () => {
     expect(storedSession.finalAssessment?.recommendation).toBe(
       deterministicAssessment.recommendation
     );
+  });
+
+  function renderHintSession(session = createInterviewSession('two-sum')) {
+    installChromeMocks(createBaseStorage(session));
+    const onInterviewStateUpdate = vi.fn();
+    const hook = renderHook(
+      ({ problemSlug, problemTitle }) =>
+        useChatSession({
+          apiKey: 'test-api-key',
+          problemSlug,
+          problemTitle,
+          interviewState: session.derivedState,
+          onInterviewStateUpdate,
+        }),
+      { initialProps: { problemSlug: session.slug, problemTitle: 'Two Sum' } }
+    );
+    expect(hook.result.current.isReady).toBe(true);
+    return { ...hook, onInterviewStateUpdate };
+  }
+
+  it.each(HINT_PROMPTS)('attributes a delivered $buttonText hint once', async ({
+    messageText,
+    displayText,
+  }) => {
+    const { result, onInterviewStateUpdate } = renderHintSession();
+    mockGenerateContent.mockResolvedValueOnce({
+      text: 'Try a pair of equal values.',
+    });
+    await act(() => result.current.handleSendHint(messageText, displayText));
+    const reply = result.current.messages.at(-1);
+    expect(reply).toMatchObject({
+      sender: 'ai',
+      text: 'Try a pair of equal values.',
+      isHint: true,
+      isLoading: false,
+    });
+    expect(onInterviewStateUpdate).toHaveBeenCalledTimes(1);
+    expect(onInterviewStateUpdate).toHaveBeenCalledWith({
+      events: [
+        expect.objectContaining({
+          kind: 'hint_required',
+          source: 'ui',
+          turnId: reply?.id,
+          snippet: expect.stringContaining(displayText),
+        }),
+      ],
+    });
+  });
+
+  it('does not attribute empty or failed hint requests', async () => {
+    const { result, onInterviewStateUpdate } = renderHintSession();
+    mockGenerateContent.mockResolvedValueOnce({ text: '  ' });
+    await act(() =>
+      result.current.handleSendHint('Give me a hint.', 'Example hint')
+    );
+    mockGenerateContent.mockRejectedValueOnce(new Error('Network error'));
+    await act(() =>
+      result.current.handleSendHint('Give me a hint.', 'Example hint')
+    );
+    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
+    expect(onInterviewStateUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not attribute a late hint to a different problem session', async () => {
+    const { result, rerender, onInterviewStateUpdate } = renderHintSession();
+    let resolveResponse!: (response: { text: string }) => void;
+    mockGenerateContent.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveResponse = resolve;
+      })
+    );
+    let pendingHint!: Promise<void>;
+    act(() => {
+      pendingHint = result.current.handleSendHint(
+        'Give me a hint.',
+        'Example hint'
+      );
+    });
+    rerender({
+      problemSlug: 'valid-parentheses',
+      problemTitle: 'Valid Parentheses',
+    });
+    resolveResponse({ text: 'Track the most recent occurrence.' });
+    await act(() => pendingHint);
+    expect(onInterviewStateUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not attribute hints after the interview is completed', async () => {
+    const { result, onInterviewStateUpdate } = renderHintSession(
+      finalizeInterviewSession(createAfterCodingSession())
+    );
+    mockGenerateContent.mockResolvedValueOnce({ text: 'Try a map.' });
+    await act(() =>
+      result.current.handleSendHint('Give me a hint.', 'DSA hint')
+    );
+    expect(onInterviewStateUpdate).not.toHaveBeenCalled();
   });
 });

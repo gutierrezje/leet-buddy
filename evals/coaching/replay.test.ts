@@ -190,11 +190,7 @@ it.each(scenarios)(
       if (live) throw new Error(`${scenario.id}: ${reason}`);
       throw error;
     }
-    // Keep known misses visible in reports without making improvements fail CI.
-    const prior = baseline.results.find((r) => r.id === scenario.id);
-    if (!live && prior && prior.expected === prior.observed) {
-      expect(results[index].passed, scenario.measure).toBe(true);
-    }
+    if (!live) expect(results[index].passed, scenario.measure).toBe(true);
   },
   live ? 180_000 : 5_000
 );

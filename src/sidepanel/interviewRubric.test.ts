@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   advanceInterviewStage,
+  computeInterviewScore,
   createInterviewSession,
   finalizeInterviewSession,
   recordInterviewEvidence,
@@ -122,6 +123,202 @@ function createStrongSession() {
 }
 
 describe('interviewRubric evidence pipeline', () => {
+  it('requires more than naming an approach to start coding', () => {
+    const proposed = recordInterviewEvidence(createInterviewSession('pairs'), [
+      { kind: 'problem_restatement', snippet: 'Find two matching indices.' },
+      { kind: 'constraints_discussed', snippet: 'There is one answer.' },
+      { kind: 'edge_cases_discussed', snippet: 'Allow duplicate values.' },
+      { kind: 'approach_selected', snippet: 'Look up the complement first.' },
+    ]);
+    expect(
+      advanceInterviewStage(proposed, 'during_coding', 'llm', 'Ready')
+    ).toBe(proposed);
+    const explained = recordInterviewEvidence(proposed, [
+      { kind: 'complexity_time_discussed', snippet: 'One pass takes O(n).' },
+      { kind: 'complexity_space_discussed', snippet: 'Store up to n values.' },
+    ]);
+    expect(
+      explained.derivedState.coverage.find(
+        (item) => item.id === 'before_approaches'
+      )?.status
+    ).toBe('done');
+    expect(
+      advanceInterviewStage(explained, 'during_coding', 'llm', 'Ready')
+        .derivedState.stage
+    ).toBe('during_coding');
+  });
+
+  it('changes the chosen approach only on selection or withdrawal', () => {
+    const discussed = recordInterviewEvidence(
+      createInterviewSession('groups'),
+      [
+        { kind: 'approach_discussed', snippet: 'Sorting' },
+        { kind: 'approach_rejected', snippet: 'Sorting' },
+      ]
+    );
+    expect(discussed.derivedState.approachSummary.selected).toBeUndefined();
+    const chosen = recordInterviewEvidence(discussed, [
+      { kind: 'approach_selected', snippet: 'Counting' },
+      { kind: 'approach_discussed', snippet: 'Sorting' },
+      { kind: 'approach_rejected', snippet: 'Sorting' },
+    ]);
+    expect(chosen.derivedState.approachSummary.selected).toBe('Counting');
+    expect(
+      chosen.derivedState.coverage.find(
+        (item) => item.id === 'before_approaches'
+      )?.evidence[0]
+    ).toBe('Counting');
+    const changed = recordInterviewEvidence(chosen, [
+      {
+        kind: 'approach_selected',
+        snippet: 'Use sorting.',
+        payload: { approach: 'Sorting' },
+      },
+    ]);
+    expect(changed.derivedState.approachSummary.selected).toBe('Sorting');
+    const withdrawn = recordInterviewEvidence(changed, [
+      {
+        kind: 'approach_rejected',
+        snippet: 'Too slow.',
+        payload: { approach: 'sorting' },
+      },
+    ]);
+    expect(withdrawn.derivedState.approachSummary.selected).toBeUndefined();
+  });
+
+  it('keeps early tests and optimization as evidence without skipping coding', () => {
+    const before = recordInterviewEvidence(createInterviewSession('stocks'), [
+      { kind: 'walkthrough_example', snippet: 'Trace the sample on paper.' },
+      { kind: 'manual_testing', snippet: 'Check descending prices.' },
+      { kind: 'optimization_discussed', snippet: 'Track the running minimum.' },
+    ]);
+    expect(before.derivedState.stage).toBe('before_coding');
+    const during = recordInterviewEvidence(before, [
+      { kind: 'coding_started', snippet: 'Started the loop.' },
+      { kind: 'variation_discussed', snippet: 'Allow multiple sales.' },
+    ]);
+    expect(during.derivedState.stage).toBe('during_coding');
+    const accepted = recordInterviewEvidence(during, [
+      { kind: 'submission_detected', snippet: 'Accepted.' },
+    ]);
+    expect(accepted.derivedState.stage).toBe('after_coding');
+    expect(
+      accepted.derivedState.coverage.find(
+        (item) => item.id === 'after_optimizations'
+      )?.status
+    ).toBe('done');
+  });
+
+  it('keeps tentative phrasing out of both the score and recommendation', () => {
+    const strong = createStrongSession();
+    const tentative = recordInterviewEvidence(
+      strong,
+      ['I think', 'Maybe', 'My guess is'].map((snippet) => ({
+        kind: 'uncertainty_signal',
+        snippet,
+      }))
+    );
+    expect(computeInterviewScore(tentative)).toEqual(
+      computeInterviewScore(strong)
+    );
+  });
+
+  it('requires evidence to resolve an unsupported complexity claim', () => {
+    const unsupported = recordInterviewEvidence(
+      createInterviewSession('pairs'),
+      [
+        {
+          kind: 'uncertainty_signal',
+          snippet: 'I cannot explain why this is linear.',
+        },
+        {
+          kind: 'complexity_space_discussed',
+          snippet: 'The map stores n keys.',
+        },
+      ]
+    );
+    const justified = recordInterviewEvidence(unsupported, [
+      {
+        kind: 'complexity_time_discussed',
+        snippet: 'One constant-time lookup per entry.',
+      },
+    ]);
+    expect(unsupported.derivedState.complexityClaims.time).toBeUndefined();
+    expect(computeInterviewScore(unsupported).dsa).toBeLessThan(
+      computeInterviewScore(justified).dsa
+    );
+  });
+
+  it('keeps a second defect open when only one of two bugs is fixed', () => {
+    const open = recordInterviewEvidence(createStrongSession(), [
+      {
+        kind: 'bug_identified',
+        snippet: 'Index reuse.',
+        payload: { bugId: 'reuse' },
+      },
+      {
+        kind: 'bug_identified',
+        snippet: 'Off by one.',
+        payload: { bugId: 'bounds' },
+      },
+      {
+        kind: 'bug_fixed',
+        snippet: 'Fixed the lookup.',
+        payload: { bugId: 'reuse' },
+      },
+    ]);
+    expect(computeInterviewScore(open).testing).toBeLessThan(100);
+    expect(
+      open.derivedState.coverage.find((item) => item.id === 'after_fixed_bugs')
+        ?.evidence
+    ).toEqual(['Off by one.']);
+    const fixed = recordInterviewEvidence(open, [
+      {
+        kind: 'bug_fixed',
+        snippet: 'Fixed loop bound.',
+        payload: { bugId: 'bounds' },
+      },
+    ]);
+    expect(computeInterviewScore(fixed).testing).toBe(100);
+  });
+
+  it('requires testing for a clean submission and keeps unresolved defects visible', () => {
+    const accepted = recordInterviewEvidence(createInterviewSession('pairs'), [
+      { kind: 'submission_detected', snippet: 'Accepted.' },
+    ]);
+    expect(computeInterviewScore(accepted).testing).toBe(0);
+    const untestedFix = recordInterviewEvidence(accepted, [
+      { kind: 'bug_identified', snippet: 'Wrong boundary.' },
+      { kind: 'bug_fixed', snippet: 'Corrected the boundary.' },
+    ]);
+    expect(computeInterviewScore(untestedFix).testing).toBe(0);
+    const verified = recordInterviewEvidence(accepted, [
+      { kind: 'walkthrough_example', snippet: 'Traced a duplicate pair.' },
+      { kind: 'manual_testing', snippet: 'Checked negatives.' },
+      { kind: 'optimization_discussed', snippet: 'Already linear.' },
+    ]);
+    expect(computeInterviewScore(verified).testing).toBe(100);
+    expect(verified.derivedState.nextFollowUp).toBeNull();
+    expect(verified.derivedState.strengths.join(' ')).not.toMatch(
+      /fixed bugs/i
+    );
+    const broken = recordInterviewEvidence(verified, [
+      { kind: 'bug_identified', snippet: 'Index reuse is possible.' },
+    ]);
+    expect(computeInterviewScore(broken).testing).toBeLessThan(100);
+    expect(broken.derivedState.nextFollowUp).toMatch(/bug|defect/i);
+    const repaired = recordInterviewEvidence(broken, [
+      { kind: 'bug_fixed', snippet: 'Check before inserting.' },
+    ]);
+    expect(computeInterviewScore(repaired)).toEqual(
+      computeInterviewScore(verified)
+    );
+    const regressed = recordInterviewEvidence(repaired, [
+      { kind: 'bug_identified', snippet: 'Misses index zero.' },
+    ]);
+    expect(computeInterviewScore(regressed).testing).toBeLessThan(100);
+  });
+
   it('derives partial coverage when only one facet is present', () => {
     const session = recordInterviewEvidence(createInterviewSession('two-sum'), [
       {

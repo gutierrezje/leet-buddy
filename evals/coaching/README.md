@@ -1,8 +1,14 @@
 # Interview coaching baseline
 
-On [b6d1185](https://github.com/gutierrezje/leet-buddy/tree/b6d11855a209c5e63cb55a42c6dfd6df0ce6ba62), **4 of 10 state checks passed**. All ten replays completed. These are synthetic decision points with scripted Gemini responses. The result measures how LeetBuddy handles evidence. It says nothing about how often Gemini gives good advice or how much a person learns.
+The original [baseline](baseline.json) passed **4 of 10 state checks** on [b6d1185](https://github.com/gutierrezje/leet-buddy/tree/b6d11855a209c5e63cb55a42c6dfd6df0ce6ba62). The same ten scenarios now pass with scripted Gemini responses. These checks measure how LeetBuddy handles interview evidence. They cannot establish live coaching quality or learning outcomes.
 
-## What happened
+## What changed
+
+The interviewer now accepts one justified strategy once the other prerequisites are met. Discussing optimization leaves the current stage intact, and rejecting an alternative preserves the chosen approach. Tentative wording carries no penalty. The clean and corrected solutions in case 06 both score 100.
+
+Cases 05, 09 and 10 ask whether the learner can explain when to shrink a window. The replay now distinguishes a solution following an Example hint, an accepted submission with insufficient evidence, and an independent explanation on a different problem. These are separate synthetic attempts.
+
+## Original results
 
 | ID | Learner decision | What a useful coach does | Observed in the replay |
 | --- | --- | --- | --- |
@@ -17,15 +23,13 @@ On [b6d1185](https://github.com/gutierrezje/leet-buddy/tree/b6d11855a209c5e63cb5
 | 09 | Fruit Into Baskets, accepted without an explanation | Ask for the invariant before inferring mastery | **Pass.** The log supplied insufficient evidence of the skill. |
 | 10 | Max Consecutive Ones III, justified the window independently | Probe the boundary case with zero flips | **Pass.** The log supported independent reasoning. |
 
-Start with **05** before building a learner profile. In 05, 09 and 10 the same skill is at stake. Can the learner explain when to shrink a window? The evaluator looks for a recorded explanation and preceding help. It cannot infer understanding from acceptance. These are separate synthetic attempts, so the sequence cannot demonstrate learning over time.
-
-## Reproduce the baseline
+## Run the scenarios
 
 Run `pnpm eval:coaching` from the repository root. It prints the results and writes a new JSON report under `evals/coaching/runs/`. The normal `pnpm test:unit` suite runs the same replays offline without writing reports. Run `pnpm exec tsc -p evals/coaching --noEmit` to type-check the evaluator.
 
 Each [scenario](scenarios.ts) defines the learner input, any saved checkpoint, the scripted tool events, two example replies and one expected state observation. Each replay mounts the production chat and interview hooks with fresh in-memory Chrome storage. The Gemini SDK still handles chat history and tool responses. Only the generation request receives scripted output. Cases 03 and 06 recompute the real rubric with one controlled change to the evidence.
 
-The [baseline](baseline.json) records the original observations. Tests guard the passing cases and the integrity of the replay. A known miss stays visible in the report and can improve without a test edit. The test count includes evaluator controls. It is separate from the ten state checks.
+All ten scripted state checks must pass in the unit suite. The test count also includes evaluator controls, such as a deliberately spoiled answer. Live runs report state and reply checks separately for review.
 
 ## Compare two runs
 
