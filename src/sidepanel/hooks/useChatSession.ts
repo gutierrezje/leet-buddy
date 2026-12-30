@@ -796,7 +796,7 @@ export function useChatSession({
       };
     }
 
-    let toolReply = '';
+    let fallbackText = '';
     let guard = 0;
     while (response.toolCalls.length > 0 && guard < 8) {
       let toolRoundSucceeded = true;
@@ -818,14 +818,9 @@ export function useChatSession({
         }
       );
 
-      // Keep the whole reply. Splicing a question onto a later answer can
-      // give the learner the answer and then ask them for it.
-      const text = response.text.trim();
-      if (!toolRoundSucceeded) {
-        toolReply = '';
-      } else if (text && (text.includes('?') || !toolReply.includes('?'))) {
-        toolReply = text;
-      }
+      fallbackText = toolRoundSucceeded
+        ? response.text.trim() || fallbackText
+        : '';
 
       response = await runtime.sendToolResponses(functionResponses);
       guard += 1;
@@ -835,16 +830,14 @@ export function useChatSession({
       debug('Tool loop hit max iterations; returning latest response.');
     }
 
-    const useToolReply =
-      toolReply &&
+    const useFallback =
+      !response.text.trim() &&
       response.toolCalls.length === 0 &&
-      !executedTools.some((tool) => tool.name === 'complete_interview') &&
-      (!response.text.trim() ||
-        (toolReply.includes('?') && !response.text.includes('?')));
+      !executedTools.some((tool) => tool.name === 'complete_interview');
 
     return {
       ...response,
-      text: useToolReply ? toolReply : response.text,
+      text: useFallback ? fallbackText : response.text,
       executedTools,
     };
   };

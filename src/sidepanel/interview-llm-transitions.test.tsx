@@ -513,25 +513,40 @@ describe('Interview LLM state transitions', () => {
     expect(mockSendMessage).toHaveBeenCalledTimes(2);
   });
 
-  it('uses one complete question instead of appending it to a conflicting answer', async () => {
+  it.each([
+    'Check `map?.size`.',
+    'What does your map store?',
+  ])('keeps the final go-ahead after a tool reply containing "%s"', async (earlier) => {
     const { result } = renderChatSession();
-    const question =
-      'Think about duplicates. What input would you use to test the lookup?';
+    const goAhead = 'Your approach is justified. Go ahead and code it.';
+    queueChatResponses([evidenceResponse(earlier), makeTextResponse(goAhead)]);
+    await act(() => result.current.handleSendMessage('Can I start coding?'));
+    expect(result.current.messages.at(-1)?.text).toBe(goAhead);
+  });
+
+  it('shows the final answer without appending an earlier question', async () => {
+    const { result } = renderChatSession();
+    const answer = 'Use [3, 3] with target 6.';
     queueChatResponses([
       evidenceResponse('What does your map store?', 'first'),
-      evidenceResponse(question, 'second'),
-      makeTextResponse('Use [3, 3] with target 6.'),
+      evidenceResponse('What input would you test?', 'second'),
+      makeTextResponse(answer),
     ]);
     await act(() =>
       result.current.handleSendMessage('I would use a hash map.')
     );
-    expect(result.current.messages.at(-1)?.text).toBe(question);
+    expect(result.current.messages.at(-1)?.text).toBe(answer);
   });
 
-  it('keeps a useful tool reply when the model returns only whitespace', async () => {
+  it('falls back to the last successful text when the final reply is blank', async () => {
     const { result } = renderChatSession();
     const guidance = 'Go ahead and code your approach.';
-    queueChatResponses([evidenceResponse(guidance), makeTextResponse('  ')]);
+    queueChatResponses([
+      evidenceResponse('What does your map store?', 'first'),
+      evidenceResponse(guidance, 'second'),
+      evidenceResponse('', 'third'),
+      makeTextResponse('  '),
+    ]);
     await act(() => result.current.handleSendMessage('Can I start coding?'));
     expect(result.current.messages.at(-1)?.text).toBe(guidance);
   });
@@ -549,9 +564,11 @@ describe('Interview LLM state transitions', () => {
     expect(result.current.messages.at(-1)?.text).toBe(question);
   });
 
-  it('drops any pending question if a later tool fails', async () => {
+  it.each([
+    'I could not record that change.',
+    '',
+  ])('drops pending text if a later tool fails and returns "%s"', async (reply) => {
     const { result } = renderChatSession();
-    const reply = 'I could not record that change.';
     queueChatResponses([
       evidenceResponse('Which case would you test?'),
       makeToolResponse(
