@@ -54,6 +54,9 @@ src/
 
 ## Testing
 
+See the [coaching baseline](evals/coaching/README.md) for ten repeatable
+interview scenarios, the current results and the optional live Gemini evaluation.
+
 This project uses Vitest for unit tests and Storybook for component testing.
 
 ### Running Tests
