@@ -137,6 +137,20 @@ describe('ChatMessage', () => {
       ).not.toBeInTheDocument();
     });
 
+    it('shows retry guidance for an empty assistant reply after loading', () => {
+      const message: Message = {
+        id: 'empty-reply',
+        text: '  ',
+        sender: 'ai',
+        timestamp: Date.now(),
+        isLoading: false,
+      };
+      render(<ChatMessage message={message} />);
+      expect(
+        screen.getByText('No reply came through. Please try again.')
+      ).toBeInTheDocument();
+    });
+
     it('shows message text when not loading', () => {
       const message: Message = {
         id: '9',

@@ -148,13 +148,14 @@ function makeToolResponse(
     id: string;
     name: string;
     args: Record<string, unknown>;
-  }>
+  }>,
+  text = ''
 ) {
   return {
     candidates: [
       {
         content: {
-          parts: [],
+          parts: text ? [{ text }] : [],
         },
       },
     ],
@@ -316,6 +317,29 @@ describe('Interview LLM state transitions', () => {
     mockInteractionsCreate.mockResolvedValue({});
   });
 
+  function renderChatSession(session = createInterviewSession('two-sum')) {
+    installChromeMocks(createBaseStorage(session));
+    const onInterviewStateUpdate = vi.fn();
+    const finalAssessment =
+      session.derivedState.stage === 'after_coding'
+        ? buildFinalAssessmentSummary(session)
+        : undefined;
+    const hook = renderHook(
+      ({ problemSlug, problemTitle }) =>
+        useChatSession({
+          apiKey: 'test-api-key',
+          problemSlug,
+          problemTitle,
+          interviewState: session.derivedState,
+          finalAssessment,
+          onInterviewStateUpdate,
+        }),
+      { initialProps: { problemSlug: session.slug, problemTitle: 'Two Sum' } }
+    );
+    expect(hook.result.current.isReady).toBe(true);
+    return { ...hook, onInterviewStateUpdate };
+  }
+
   it('rebuilds active interview memory from evidence when a saved checklist is stale', async () => {
     const session = recordInterviewEvidence(createInterviewSession('two-sum'), [
       { kind: 'approach_selected', snippet: 'Hash map' },
@@ -457,6 +481,127 @@ describe('Interview LLM state transitions', () => {
     ).toBe('done');
   });
 
+  function evidenceResponse(text: string, id = 'evidence') {
+    return makeToolResponse(
+      [
+        {
+          id,
+          name: 'record_interview_evidence',
+          args: {
+            events: [
+              { kind: 'approach_discussed', snippet: 'Use a hash map.' },
+            ],
+          },
+        },
+      ],
+      text
+    );
+  }
+
+  it('shows a question sent alongside a tool when the final reply is empty', async () => {
+    installChromeMocks(createBaseStorage());
+    const question = 'What does nums.length return?';
+    queueChatResponses([evidenceResponse(question), makeTextResponse('')]);
+    render(<App />);
+    const user = userEvent.setup();
+    await screen.findByText('Two Sum');
+    await user.type(
+      screen.getByPlaceholderText('Ask a question...'),
+      'I would use a hash map.{enter}'
+    );
+    expect(await screen.findByText(question)).toBeInTheDocument();
+    expect(mockSendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses one complete question instead of appending it to a conflicting answer', async () => {
+    const { result } = renderChatSession();
+    const question =
+      'Think about duplicates. What input would you use to test the lookup?';
+    queueChatResponses([
+      evidenceResponse('What does your map store?', 'first'),
+      evidenceResponse(question, 'second'),
+      makeTextResponse('Use [3, 3] with target 6.'),
+    ]);
+    await act(() =>
+      result.current.handleSendMessage('I would use a hash map.')
+    );
+    expect(result.current.messages.at(-1)?.text).toBe(question);
+  });
+
+  it('keeps a useful tool reply when the model returns only whitespace', async () => {
+    const { result } = renderChatSession();
+    const guidance = 'Go ahead and code your approach.';
+    queueChatResponses([evidenceResponse(guidance), makeTextResponse('  ')]);
+    await act(() => result.current.handleSendMessage('Can I start coding?'));
+    expect(result.current.messages.at(-1)?.text).toBe(guidance);
+  });
+
+  it('prefers the final question over a question from a tool call', async () => {
+    const { result } = renderChatSession();
+    const question = 'Which tradeoff would you choose?';
+    queueChatResponses([
+      evidenceResponse('What would you test first?'),
+      makeTextResponse(question),
+    ]);
+    await act(() =>
+      result.current.handleSendMessage('I would use a hash map.')
+    );
+    expect(result.current.messages.at(-1)?.text).toBe(question);
+  });
+
+  it('drops any pending question if a later tool fails', async () => {
+    const { result } = renderChatSession();
+    const reply = 'I could not record that change.';
+    queueChatResponses([
+      evidenceResponse('Which case would you test?'),
+      makeToolResponse(
+        [
+          {
+            id: 'invalid',
+            name: 'record_interview_evidence',
+            args: { events: [] },
+          },
+        ],
+        'I recorded it. What would you do next?'
+      ),
+      makeTextResponse(reply),
+    ]);
+    await act(() => result.current.handleSendMessage('I have an approach.'));
+    expect(result.current.messages.at(-1)?.text).toBe(reply);
+  });
+
+  it('keeps prior questions out of the completed interview summary', async () => {
+    const session = createAfterCodingSession();
+    const assessment = buildFinalAssessmentSummary(session);
+    const { result } = renderChatSession(session);
+    queueChatResponses([
+      evidenceResponse('What would you optimize next?'),
+      makeToolResponse(
+        [
+          {
+            id: 'complete',
+            name: 'complete_interview',
+            args: {
+              recommendation: assessment.recommendation,
+              summary: assessment.summaryToken,
+            },
+          },
+        ],
+        'What would you improve next time?'
+      ),
+      makeTextResponse(''),
+    ]);
+    await act(() =>
+      result.current.handleInterviewEvent('finish_and_rate', {
+        previousStageLabel: 'After Coding',
+        scoreSummary: assessment.summaryToken,
+      })
+    );
+    expect(result.current.messages.at(-1)?.text).toBe(
+      `Interview completed. Recommendation: ${assessment.recommendation}.`
+    );
+  });
+
   it('completes the interview with the recommendation returned by complete_interview', async () => {
     const session = createAfterCodingSession();
     expect(session.derivedState.stage).toBe('after_coding');
@@ -558,29 +703,11 @@ describe('Interview LLM state transitions', () => {
     );
   });
 
-  function renderHintSession(session = createInterviewSession('two-sum')) {
-    installChromeMocks(createBaseStorage(session));
-    const onInterviewStateUpdate = vi.fn();
-    const hook = renderHook(
-      ({ problemSlug, problemTitle }) =>
-        useChatSession({
-          apiKey: 'test-api-key',
-          problemSlug,
-          problemTitle,
-          interviewState: session.derivedState,
-          onInterviewStateUpdate,
-        }),
-      { initialProps: { problemSlug: session.slug, problemTitle: 'Two Sum' } }
-    );
-    expect(hook.result.current.isReady).toBe(true);
-    return { ...hook, onInterviewStateUpdate };
-  }
-
   it.each(HINT_PROMPTS)('attributes a delivered $buttonText hint once', async ({
     messageText,
     displayText,
   }) => {
-    const { result, onInterviewStateUpdate } = renderHintSession();
+    const { result, onInterviewStateUpdate } = renderChatSession();
     mockGenerateContent.mockResolvedValueOnce({
       text: 'Try a pair of equal values.',
     });
@@ -606,7 +733,7 @@ describe('Interview LLM state transitions', () => {
   });
 
   it('does not attribute empty or failed hint requests', async () => {
-    const { result, onInterviewStateUpdate } = renderHintSession();
+    const { result, onInterviewStateUpdate } = renderChatSession();
     mockGenerateContent.mockResolvedValueOnce({ text: '  ' });
     await act(() =>
       result.current.handleSendHint('Give me a hint.', 'Example hint')
@@ -620,7 +747,7 @@ describe('Interview LLM state transitions', () => {
   });
 
   it('does not attribute a late hint to a different problem session', async () => {
-    const { result, rerender, onInterviewStateUpdate } = renderHintSession();
+    const { result, rerender, onInterviewStateUpdate } = renderChatSession();
     let resolveResponse!: (response: { text: string }) => void;
     mockGenerateContent.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -644,7 +771,7 @@ describe('Interview LLM state transitions', () => {
   });
 
   it('does not attribute hints after the interview is completed', async () => {
-    const { result, onInterviewStateUpdate } = renderHintSession(
+    const { result, onInterviewStateUpdate } = renderChatSession(
       finalizeInterviewSession(createAfterCodingSession())
     );
     mockGenerateContent.mockResolvedValueOnce({ text: 'Try a map.' });

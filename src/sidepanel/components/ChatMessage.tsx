@@ -35,6 +35,8 @@ export default function ChatMessage({ message }: ChatMessageProps) {
           </div>
         ) : isUser ? (
           <p className="whitespace-pre-wrap break-words">{message.text}</p>
+        ) : !message.text.trim() ? (
+          <p>No reply came through. Please try again.</p>
         ) : (
           <div className="prose prose-sm dark:prose-invert prose-p:my-1 prose-ul:my-1 prose-li:my-0.5 prose-pre:overflow-x-auto prose-pre:max-w-full prose-code:break-words prose-headings:text-foreground prose-strong:text-foreground prose-code:text-primary/90 prose-code:font-mono prose-pre:bg-background/50 prose-pre:border prose-pre:border-border">
             <ReactMarkdown
