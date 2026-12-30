@@ -281,6 +281,67 @@ describe('interviewRubric evidence pipeline', () => {
     }
   });
 
+  it.each([
+    { report: 'bounds', fix: undefined },
+    { report: undefined, fix: 'bounds' },
+  ])('matches a single bug when only one event has an ID ($report → $fix)', ({
+    report,
+    fix,
+  }) => {
+    const open = recordInterviewEvidence(createStrongSession(), [
+      { kind: 'submission_detected', snippet: 'Submitted.' },
+      {
+        kind: 'bug_identified',
+        snippet: 'Misses index zero.',
+        payload: report ? { bugId: report } : undefined,
+      },
+    ]);
+    expect(open.derivedState.stage).toBe('after_coding');
+    expect(open.derivedState.readyToAdvance).toBe(false);
+    expect(computeInterviewScore(open).testing).toBe(75);
+    const repaired = recordInterviewEvidence(open, [
+      {
+        kind: 'bug_fixed',
+        snippet: 'Included index zero.',
+        payload: fix ? { bugId: fix } : undefined,
+      },
+    ]);
+    expect(repaired.derivedState.readyToAdvance).toBe(true);
+    expect(computeInterviewScore(repaired).testing).toBe(100);
+  });
+
+  it('does not guess between named bugs or clear one with a different ID', () => {
+    const open = recordInterviewEvidence(createStrongSession(), [
+      { kind: 'bug_identified', snippet: 'Bounds.', payload: { bugId: 'a' } },
+      { kind: 'bug_fixed', snippet: 'Lookup.', payload: { bugId: 'b' } },
+      { kind: 'bug_identified', snippet: 'Reuse.', payload: { bugId: 'c' } },
+      { kind: 'bug_fixed', snippet: 'Unclear which bug was fixed.' },
+    ]);
+    expect(
+      open.derivedState.coverage.find((item) => item.id === 'after_fixed_bugs')
+        ?.evidence
+    ).toEqual(['Bounds.', 'Reuse.']);
+  });
+
+  it('does not apply a repeated fix to a separate unnamed bug', () => {
+    const fix = {
+      kind: 'bug_fixed' as const,
+      snippet: 'Fixed the loop.',
+      payload: { bugId: 'bounds' },
+    };
+    const session = recordInterviewEvidence(createStrongSession(), [
+      { kind: 'bug_identified', snippet: 'Bounds.' },
+      fix,
+      { kind: 'bug_identified', snippet: 'Reuse.' },
+      fix,
+    ]);
+    expect(
+      session.derivedState.coverage.find(
+        (item) => item.id === 'after_fixed_bugs'
+      )?.evidence
+    ).toEqual(['Reuse.']);
+  });
+
   it('keeps a second defect open when only one of two bugs is fixed', () => {
     const open = recordInterviewEvidence(createStrongSession(), [
       {

@@ -166,17 +166,27 @@ function readPayloadStrings(
 
 function unresolvedBugs(events: InterviewEvidenceEvent[]): string[] {
   const named = new Map<string, string>();
-  // Older observations have no bug ID. Match each fix to one recent report.
   const unnamed: string[] = [];
+  const fixedIds = new Set<string>();
   for (const event of events) {
     if (event.kind !== 'bug_identified' && event.kind !== 'bug_fixed') continue;
     if (eventConfidence(event) < 0.55) continue;
-    const id = readPayloadString(event, 'bugId')?.trim();
+    let id = readPayloadString(event, 'bugId')?.trim();
     if (event.kind === 'bug_identified') {
       if (id) named.set(id, event.snippet);
       else unnamed.push(event.snippet);
-    } else if (id) named.delete(id);
-    else unnamed.pop();
+      continue;
+    }
+
+    // Prefer an exact match. Only infer a missing ID for a single candidate.
+    if (!id && !unnamed.length && named.size === 1) [id] = named.keys();
+    if (!id) {
+      unnamed.pop();
+      continue;
+    }
+    const matched = named.delete(id);
+    if (!matched && !fixedIds.has(id) && unnamed.length === 1) unnamed.pop();
+    fixedIds.add(id);
   }
   return [...named.values(), ...unnamed];
 }
