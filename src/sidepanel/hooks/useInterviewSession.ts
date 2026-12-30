@@ -12,6 +12,7 @@ import {
   buildFinalAssessmentSummary,
   canAdvanceStage,
   createInterviewSession,
+  deriveInterviewState,
   finalizeInterviewSession,
   getChecklistByStage,
   getInterviewSessionKey,
@@ -66,7 +67,15 @@ export function useInterviewSession(problemSlug?: string) {
     chrome.storage.local.get([key], (data) => {
       const stored = data[key];
       if (isInterviewSessionV2(stored) && stored.slug === problemSlug) {
-        setSession(stored);
+        // An active session may have cached a checklist from an older rubric.
+        setSession(
+          stored.finalAssessment
+            ? stored
+            : {
+                ...stored,
+                derivedState: deriveInterviewState(stored.evidenceLog),
+              }
+        );
         return;
       }
 

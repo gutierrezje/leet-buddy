@@ -13,6 +13,8 @@
     "format:check": "biome format .",
     "test": "vitest --project unit",
     "test:unit": "vitest run --project unit",
+    "eval:coaching": "vitest run --project unit evals/coaching",
+    "eval:live": "vitest run --project unit evals/coaching/replay.test.ts",
     "test:stories": "vitest run --project storybook",
     "test:run": "vitest run",
     "test:coverage": "vitest run --project unit --coverage",

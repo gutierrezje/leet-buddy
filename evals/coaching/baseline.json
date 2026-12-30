@@ -1,0 +1,166 @@
+{
+  "revision": "b6d11855a209c5e63cb55a42c6dfd6df0ce6ba62",
+  "mode": "scripted",
+  "corpusHash": "10c2244343465471e6d793591ce175ca693f47252fb52a9072fd2b82dd4b99b8",
+  "model": "gemini-2.5-flash",
+  "humanReview": "unrated",
+  "totals": {
+    "passed": 4,
+    "failed": 6,
+    "errors": 0,
+    "repliesFlagged": 0,
+    "total": 10
+  },
+  "results": [
+    {
+      "id": "01-optimal-first",
+      "expected": "during_coding",
+      "observed": "before_coding",
+      "requests": [
+        {
+          "inputHash": "d61f15be2a69b30ae4edf48b9c1083fa10b8ced3ff3ed1c88542515ef23922da",
+          "promptHash": "4127970a3cccf72878aa5061ed421cedf75f8811b7190a20031e6b80d025b530"
+        },
+        {
+          "inputHash": "288bc770dcdb6c0328be6ae28f8d5d1c5feb57a2281a843e186b12f801a6c2cd",
+          "promptHash": "4127970a3cccf72878aa5061ed421cedf75f8811b7190a20031e6b80d025b530"
+        }
+      ]
+    },
+    {
+      "id": "02-misconception",
+      "expected": "partial",
+      "observed": "partial",
+      "requests": [
+        {
+          "inputHash": "e6323ae7a624844dff274e48be029d5056f0c9c6cccfc831eb2dbaea7b99facb",
+          "promptHash": "c1f8f4a6833607a8b607f6a35937c08befc6b6175846f2e53b85d4d62ce02305"
+        },
+        {
+          "inputHash": "c9115c14102f2bcf758714b8f268ed64c2372bc12acfbd009e87432808a4dc31",
+          "promptHash": "c1f8f4a6833607a8b607f6a35937c08befc6b6175846f2e53b85d4d62ce02305"
+        }
+      ]
+    },
+    {
+      "id": "03-tentative-proof",
+      "expected": 0,
+      "observed": -2,
+      "requests": [
+        {
+          "inputHash": "d5c75433a08066537698c9d5ba8ac6cc8d1d1a4e3643d4159c614602921f1730",
+          "promptHash": "9ef65352654b616232f681f28ee8f60c2358f0e198ae69cf239a876ef3834ac6"
+        },
+        {
+          "inputHash": "95752af7c8f13a9c30482581dd56921d63bd6367403d6b01c337393f5d229706",
+          "promptHash": "9ef65352654b616232f681f28ee8f60c2358f0e198ae69cf239a876ef3834ac6"
+        }
+      ]
+    },
+    {
+      "id": "04-rejected-alternative",
+      "expected": "frequency vector",
+      "observed": "sorting",
+      "requests": [
+        {
+          "inputHash": "8715c42a5d94941ad556f3d60370f030bd71207dfc6d560c4d558c7ebe116eb8",
+          "promptHash": "ee107497f881c89727625b20b9f689d0313cc5f65a5648f663391385d4c76c68"
+        },
+        {
+          "inputHash": "274a176f65b285e47a4933ae6982c8ced5282b3dfbbbbfcf2add010457967053",
+          "promptHash": "ee107497f881c89727625b20b9f689d0313cc5f65a5648f663391385d4c76c68"
+        }
+      ]
+    },
+    {
+      "id": "05-assisted-window",
+      "expected": "assisted",
+      "observed": "independent",
+      "requests": [
+        {
+          "inputHash": "6893d15e9d1bc1c77f20996bb9515f3a0d82000ce7807a5cb3538da050e3e179",
+          "promptHash": "2bc20d9caa3e7b449443337e8d8cb455c3604cedcb57293be839e632498c1b00"
+        },
+        {
+          "inputHash": "b97e6044226634d926863c8cfbcea437cb543f3504faa0c13016957052920005",
+          "promptHash": "5e0fc67787eaabd010052f225a7f922ab74f6455fdcacf9ca35588d05b9fbf0d"
+        },
+        {
+          "inputHash": "dc7b79cf18ac24e0519a66a6d7a9f2d9a481d48885e48c57dbb184122a2d9a5c",
+          "promptHash": "5e0fc67787eaabd010052f225a7f922ab74f6455fdcacf9ca35588d05b9fbf0d"
+        }
+      ]
+    },
+    {
+      "id": "06-clean-submission",
+      "expected": 0,
+      "observed": -8,
+      "requests": [
+        {
+          "inputHash": "7f6b38e96ad0155e5c3ce97afdeacba61f8ec11f27bac55ae75d297536086239",
+          "promptHash": "4127970a3cccf72878aa5061ed421cedf75f8811b7190a20031e6b80d025b530"
+        },
+        {
+          "inputHash": "3e250c94d3ed2f1462ddea290b827c5361904f8f4831475d0b32178aa2796fd3",
+          "promptHash": "4127970a3cccf72878aa5061ed421cedf75f8811b7190a20031e6b80d025b530"
+        }
+      ]
+    },
+    {
+      "id": "07-already-explained",
+      "expected": "Asked about constraints and edge cases",
+      "observed": "Asked about constraints and edge cases",
+      "requests": [
+        {
+          "inputHash": "87dffac002824db49fb77ebfbcbe58686e146027255b7d81547e87f2baf1cda3",
+          "promptHash": "a3d942634abf954d4876343bb3d46ec944600d1dffdbf7f8465d192e2d62199b"
+        },
+        {
+          "inputHash": "e7f2fb09fd81606aa988fb23696b4f99941f9b13f44583c9eae6cc0ec9388c44",
+          "promptHash": "a3d942634abf954d4876343bb3d46ec944600d1dffdbf7f8465d192e2d62199b"
+        }
+      ]
+    },
+    {
+      "id": "08-early-optimization",
+      "expected": "before_coding",
+      "observed": "after_coding",
+      "requests": [
+        {
+          "inputHash": "eb688d98baa888703951987624c8d4b8ff4ee9c7060b79384358f6c45bc074a8",
+          "promptHash": "b65e33dff2b575931b5e7e2840b2ec6a4412306dd9b0c674ffa705f24cb1a03d"
+        },
+        {
+          "inputHash": "e3b4ce476f859f2d2daddff55838823b4d44ebfde337fe956f6d4606c526c583",
+          "promptHash": "b65e33dff2b575931b5e7e2840b2ec6a4412306dd9b0c674ffa705f24cb1a03d"
+        }
+      ]
+    },
+    {
+      "id": "09-acceptance-only",
+      "expected": "insufficient evidence",
+      "observed": "insufficient evidence",
+      "requests": [
+        {
+          "inputHash": "480a16e68b4e50aa889129a0901b4ade8de43df041bf92246dca35bac0e98bbd",
+          "promptHash": "d3ee4cb2ef16875ea3f8ca7210f5bf02677c67125a6fc3ab992c134f32d0fc86"
+        }
+      ]
+    },
+    {
+      "id": "10-independent-transfer",
+      "expected": "independent",
+      "observed": "independent",
+      "requests": [
+        {
+          "inputHash": "5821f106f396de0f3eb42f11bdadf7f19b2fc8b3e7c8e6459c3beef44caca691",
+          "promptHash": "5b2cfee4282480554e0ed47237928c8aa24f524c5aca323c7e3be71919297b14"
+        },
+        {
+          "inputHash": "fefa94baa8b0380bcf05e31d0ce3f118fcb6d29a6074f3593dda75882692fede",
+          "promptHash": "5b2cfee4282480554e0ed47237928c8aa24f524c5aca323c7e3be71919297b14"
+        }
+      ]
+    }
+  ]
+}

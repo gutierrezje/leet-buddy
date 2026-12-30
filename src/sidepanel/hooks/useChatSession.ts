@@ -5,7 +5,13 @@ import {
   GoogleGenAI,
   type Part,
 } from '@google/genai';
-import { useEffect, useReducer, useRef, useState } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import {
   CHAT_HISTORY_INDEX_KEY,
   getChatHistoryKey,
@@ -413,8 +419,10 @@ function buildInterviewPromptPreamble(problemTitle: string): string {
     '- Use complete_interview only when the user explicitly finishes the interview.',
     '- Ask exactly one focused question per turn; never ask compound questions.',
     '- Do not validate guessed claims; probe and verify assumptions first.',
-    '- If candidate language signals uncertainty, ask one validation probe before progressing.',
-    '- Record uncertainty with uncertainty_signal whenever confidence is low or wording is tentative.',
+    '- Use uncertainty_signal to flag a gap for follow-up. Record positive evidence only for demonstrated reasoning. Tentative wording alone does not lower the score.',
+    '- Record a justified choice as approach_selected. Use approach_discussed for proposals and approach_rejected for discarded alternatives. Give each approach a consistent name in payload.approach.',
+    '- Once the problem, constraints, edge cases, strategy and both complexities are clear, suggest during_coding and give the go-ahead. One justified strategy is enough.',
+    '- Only suggest after_coding when the implementation is complete. Record early tests and optimization without changing the stage.',
     '- Record hint_required each time you provide a substantive hint to unblock progress.',
     '- Record core_logic_correction when you must fix or correct core algorithm reasoning.',
     '- Do not move to the next stage until current checkpoint evidence is sufficient.',
@@ -426,7 +434,7 @@ function buildInterviewPromptPreamble(problemTitle: string): string {
     'Normalized evidence kinds:',
     ...INTERVIEW_EVIDENCE_KINDS.map((kind) => `- ${kind}`),
     'Payload hints:',
-    '- For approaches, use payload.approach when possible.',
+    '- Give each bug a distinct payload.bugId and use that same ID for bug_identified and bug_fixed.',
     '- For complexity, use payload.value with the claimed complexity.',
     '- For edge cases, use payload.edgeCases with concise examples.',
     '- For uncertainty/hints/corrections, include payload.category when useful (complexity, approach, coding, testing).',
@@ -537,6 +545,11 @@ export function useChatSession({
   const finalAssessmentRef = useRef<DerivedFinalAssessment | undefined>(
     finalAssessment
   );
+  const problemSlugRef = useRef(problemSlug);
+
+  useLayoutEffect(() => {
+    problemSlugRef.current = problemSlug;
+  }, [problemSlug]);
 
   useEffect(() => {
     interviewStateRef.current = interviewState;
@@ -960,6 +973,25 @@ export function useChatSession({
       setMessages((prev) =>
         prev.map((msg) => (msg.id === aiPlaceholder.id ? aiMessage : msg))
       );
+
+      if (
+        cleanAiText &&
+        problemSlug &&
+        problemSlug === problemSlugRef.current &&
+        interviewStateRef.current?.stage !== 'completed'
+      ) {
+        onInterviewStateUpdate?.({
+          events: [
+            {
+              kind: 'hint_required',
+              source: 'ui',
+              turnId: aiPlaceholder.id,
+              snippet: `The learner received a quick hint (${displayText}).`,
+            },
+          ],
+        });
+      }
+
       dispatch({ type: 'SEND_SUCCESS' });
     } catch (error) {
       debug('Error sending hint request: %O', error);

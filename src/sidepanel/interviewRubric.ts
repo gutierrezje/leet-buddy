@@ -54,7 +54,10 @@ type CoverageSpec = {
   stage: Exclude<InterviewStage, 'completed'>;
   label: string;
   strengthLabel: string;
-  evaluate: (events: InterviewEvidenceEvent[]) => InterviewChecklistItem;
+  evaluate: (
+    events: InterviewEvidenceEvent[],
+    selectedApproach?: string
+  ) => InterviewChecklistItem;
 };
 
 type StageCandidate = Exclude<InterviewStage, 'completed'>;
@@ -161,6 +164,33 @@ function readPayloadStrings(
     : [];
 }
 
+function unresolvedBugs(events: InterviewEvidenceEvent[]): string[] {
+  const named = new Map<string, string>();
+  const unnamed: string[] = [];
+  const fixedIds = new Set<string>();
+  for (const event of events) {
+    if (event.kind !== 'bug_identified' && event.kind !== 'bug_fixed') continue;
+    if (eventConfidence(event) < 0.55) continue;
+    let id = readPayloadString(event, 'bugId')?.trim();
+    if (event.kind === 'bug_identified') {
+      if (id) named.set(id, event.snippet);
+      else unnamed.push(event.snippet);
+      continue;
+    }
+
+    // Prefer an exact match. Only infer a missing ID for a single candidate.
+    if (!id && !unnamed.length && named.size === 1) [id] = named.keys();
+    if (!id) {
+      unnamed.pop();
+      continue;
+    }
+    const matched = named.delete(id);
+    if (!matched && !fixedIds.has(id) && unnamed.length === 1) unnamed.pop();
+    fixedIds.add(id);
+  }
+  return [...named.values(), ...unnamed];
+}
+
 const COVERAGE_SPECS: CoverageSpec[] = [
   {
     id: 'before_restate',
@@ -193,40 +223,37 @@ const COVERAGE_SPECS: CoverageSpec[] = [
   {
     id: 'before_approaches',
     stage: 'before_coding',
-    label: 'Discussed at least 2 approaches',
-    strengthLabel: 'Compared multiple approaches',
-    evaluate: (events) => {
-      const discussionEvents = findEvents(events, 'approach_discussed');
-      const alternatives =
-        new Set(
-          discussionEvents
-            .map(
-              (event) => readPayloadString(event, 'approach') ?? event.snippet
-            )
-            .filter(Boolean)
-        ).size ?? 0;
-      const status = hasEvent(events, 'multiple_approaches_discussed')
-        ? 'done'
-        : alternatives >= 2
+    label: 'Justified an approach or compared alternatives',
+    strengthLabel: 'Explained the solution strategy',
+    evaluate: (events, selectedApproach) => {
+      const discussed = new Set(
+        findEvents(events, 'approach_discussed')
+          .filter((event) => eventConfidence(event) >= 0.55)
+          .map(approachName)
+          .filter(Boolean)
+      );
+      const compared =
+        hasEvent(events, 'multiple_approaches_discussed') ||
+        discussed.size >= 2;
+      // Complexity has its own required check. A proposal alone is still partial.
+      const status =
+        compared || selectedApproach
           ? 'done'
-          : alternatives === 1 || hasEvent(events, 'approach_selected')
+          : discussed.size
             ? 'partial'
             : 'pending';
       return makeCoverageItem(
         'before_approaches',
         'before_coding',
-        'Discussed at least 2 approaches',
+        'Justified an approach or compared alternatives',
         status,
-        snippetsFor(
-          events,
-          [
-            'approach_discussed',
-            'multiple_approaches_discussed',
-            'approach_selected',
-            'approach_rejected',
-          ],
-          3
-        )
+        selectedApproach
+          ? [selectedApproach]
+          : snippetsFor(
+              events,
+              ['approach_discussed', 'multiple_approaches_discussed'],
+              3
+            )
       );
     },
   },
@@ -346,29 +373,6 @@ const COVERAGE_SPECS: CoverageSpec[] = [
       ),
   },
   {
-    id: 'after_fixed_bugs',
-    stage: 'after_coding',
-    label: 'Identified and fixed bugs',
-    strengthLabel: 'Found and fixed bugs',
-    evaluate: (events) => {
-      const identified = hasEvent(events, 'bug_identified');
-      const fixed = hasEvent(events, 'bug_fixed');
-      const status =
-        identified && fixed
-          ? 'done'
-          : identified || fixed
-            ? 'partial'
-            : 'pending';
-      return makeCoverageItem(
-        'after_fixed_bugs',
-        'after_coding',
-        'Identified and fixed bugs',
-        status,
-        snippetsFor(events, ['bug_identified', 'bug_fixed'])
-      );
-    },
-  },
-  {
     id: 'after_optimizations',
     stage: 'after_coding',
     label: 'Discussed optimization or follow-up variation',
@@ -424,7 +428,6 @@ function countEvents(
 }
 
 function deriveGuidancePenalty(events: InterviewEvidenceEvent[]): number {
-  const uncertaintyCount = countEvents(events, 'uncertainty_signal', 0.45);
   const hintsCount = countEvents(events, 'hint_required', 0.45);
   const coreCorrectionCount = countEvents(
     events,
@@ -432,11 +435,10 @@ function deriveGuidancePenalty(events: InterviewEvidenceEvent[]): number {
     0.45
   );
 
-  const uncertaintyPenalty = Math.min(12, uncertaintyCount * 2);
   const hintPenalty = Math.min(20, hintsCount * 5);
   const correctionPenalty = Math.min(24, coreCorrectionCount * 8);
 
-  return Math.min(40, uncertaintyPenalty + hintPenalty + correctionPenalty);
+  return Math.min(40, hintPenalty + correctionPenalty);
 }
 
 function capRecommendationForGuidance(
@@ -451,7 +453,6 @@ function capRecommendationForGuidance(
     'Hire',
     'Strong Hire',
   ];
-  const uncertaintyCount = countEvents(events, 'uncertainty_signal', 0.45);
   const hintsCount = countEvents(events, 'hint_required', 0.45);
   const coreCorrectionCount = countEvents(
     events,
@@ -462,11 +463,7 @@ function capRecommendationForGuidance(
   let maxAllowed: InterviewScore['recommendation'] | null = null;
   if (coreCorrectionCount >= 2 || hintsCount >= 3) {
     maxAllowed = 'Weak Reject';
-  } else if (
-    coreCorrectionCount >= 1 ||
-    hintsCount >= 1 ||
-    uncertaintyCount >= 3
-  ) {
+  } else if (coreCorrectionCount >= 1 || hintsCount >= 1) {
     maxAllowed = 'Weak Hire';
   }
 
@@ -512,16 +509,13 @@ function deriveStage(
   if (finalAssessment) return 'completed';
 
   const transitioned = getLastStageTransition(events);
-  const sawAfterEvidence =
+  // Testing and optimization can happen on paper before any code is written.
+  if (
     transitioned === 'after_coding' ||
-    hasEvent(events, 'submission_detected') ||
-    hasEvent(events, 'walkthrough_example', 0.4) ||
-    hasEvent(events, 'manual_testing', 0.4) ||
-    hasEvent(events, 'bug_fixed', 0.4) ||
-    hasEvent(events, 'optimization_discussed', 0.4) ||
-    hasEvent(events, 'variation_discussed', 0.4);
-
-  if (sawAfterEvidence) return 'after_coding';
+    hasEvent(events, 'submission_detected')
+  ) {
+    return 'after_coding';
+  }
 
   const sawDuringEvidence =
     transitioned === 'during_coding' ||
@@ -536,30 +530,32 @@ function deriveStage(
   return 'before_coding';
 }
 
+function approachName(event: InterviewEvidenceEvent) {
+  return readPayloadString(event, 'approach')?.trim() || event.snippet.trim();
+}
+
 function deriveApproachSummary(events: InterviewEvidenceEvent[]) {
-  const discussed = findEvents(
-    events,
-    'approach_discussed',
-    'approach_selected',
-    'approach_rejected'
-  );
-
-  const selected = [...discussed]
-    .reverse()
-    .map((event) => readPayloadString(event, 'approach') ?? event.snippet)
-    .find(Boolean);
-
-  const alternatives = dedupeStrings(
-    discussed
-      .map((event) => readPayloadString(event, 'approach') ?? event.snippet)
-      .filter(Boolean),
-    4
-  );
-
-  return {
-    selected,
-    alternatives,
-  };
+  let selected: string | undefined;
+  const discussed: string[] = [];
+  for (const event of events) {
+    if (
+      event.kind !== 'approach_discussed' &&
+      event.kind !== 'approach_selected' &&
+      event.kind !== 'approach_rejected'
+    )
+      continue;
+    const name = approachName(event);
+    if (!name || eventConfidence(event) < 0.55) continue;
+    discussed.push(name);
+    if (event.kind === 'approach_selected') selected = name;
+    if (
+      event.kind === 'approach_rejected' &&
+      selected?.toLowerCase() === name.toLowerCase()
+    ) {
+      selected = undefined;
+    }
+  }
+  return { selected, alternatives: dedupeStrings(discussed, 4) };
 }
 
 function deriveComplexityClaims(events: InterviewEvidenceEvent[]) {
@@ -690,7 +686,23 @@ export function deriveInterviewState(
   events: InterviewEvidenceEvent[],
   finalAssessment?: DerivedFinalAssessment
 ): InterviewSession['derivedState'] {
-  const coverage = COVERAGE_SPECS.map((spec) => spec.evaluate(events));
+  const approachSummary = deriveApproachSummary(events);
+  const coverage = COVERAGE_SPECS.map((spec) =>
+    spec.evaluate(events, approachSummary.selected)
+  );
+  // Fixing a bug clears a blocker without earning extra testing credit.
+  const unresolved = unresolvedBugs(events);
+  if (unresolved.length > 0) {
+    coverage.unshift(
+      makeCoverageItem(
+        'after_fixed_bugs',
+        'after_coding',
+        'Resolve reported bugs',
+        'pending',
+        unresolved
+      )
+    );
+  }
   const stage = deriveStage(events, finalAssessment);
   const currentStageChecklist =
     stage === 'completed'
@@ -731,7 +743,7 @@ export function deriveInterviewState(
     recentEvidence,
     acknowledgedAccomplishments,
     nextFollowUp: missingAreas[0] ?? null,
-    approachSummary: deriveApproachSummary(events),
+    approachSummary,
     complexityClaims: deriveComplexityClaims(events),
     edgeCasesMentioned: deriveEdgeCasesMentioned(events),
     readyToAdvance,

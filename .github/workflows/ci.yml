@@ -84,7 +84,8 @@ jobs:
 
   test-storybook:
     name: Storybook Tests
-    runs-on: ubuntu-latest
+    # Playwright 1.57 has no Chromium build for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
