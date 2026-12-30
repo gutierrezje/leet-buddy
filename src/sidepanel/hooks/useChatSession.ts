@@ -796,11 +796,14 @@ export function useChatSession({
       };
     }
 
+    let fallbackText = '';
     let guard = 0;
     while (response.toolCalls.length > 0 && guard < 8) {
+      let toolRoundSucceeded = true;
       const functionResponses: RuntimeToolResponse[] = response.toolCalls.map(
         (call) => {
           const outcome = executeToolCall(call);
+          if (!outcome.ok) toolRoundSucceeded = false;
           executedTools.push({
             name: call.name,
             ok: outcome.ok,
@@ -815,6 +818,10 @@ export function useChatSession({
         }
       );
 
+      fallbackText = toolRoundSucceeded
+        ? response.text.trim() || fallbackText
+        : '';
+
       response = await runtime.sendToolResponses(functionResponses);
       guard += 1;
     }
@@ -823,8 +830,14 @@ export function useChatSession({
       debug('Tool loop hit max iterations; returning latest response.');
     }
 
+    const useFallback =
+      !response.text.trim() &&
+      response.toolCalls.length === 0 &&
+      !executedTools.some((tool) => tool.name === 'complete_interview');
+
     return {
       ...response,
+      text: useFallback ? fallbackText : response.text,
       executedTools,
     };
   };
