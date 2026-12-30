@@ -363,29 +363,6 @@ const COVERAGE_SPECS: CoverageSpec[] = [
       ),
   },
   {
-    id: 'after_fixed_bugs',
-    stage: 'after_coding',
-    label: 'Verified the result with examples and tests',
-    strengthLabel: 'Checked the solution for defects',
-    evaluate: (events) => {
-      const unresolved = unresolvedBugs(events);
-      const tested =
-        hasEvent(events, 'manual_testing') &&
-        hasEvent(events, 'walkthrough_example');
-      return makeCoverageItem(
-        'after_fixed_bugs',
-        'after_coding',
-        unresolved.length
-          ? 'Resolve reported bugs'
-          : 'Verified the result with examples and tests',
-        !tested ? 'pending' : unresolved.length ? 'partial' : 'done',
-        unresolved.length
-          ? unresolved
-          : snippetsFor(events, ['manual_testing', 'walkthrough_example'])
-      );
-    },
-  },
-  {
     id: 'after_optimizations',
     stage: 'after_coding',
     label: 'Discussed optimization or follow-up variation',
@@ -703,6 +680,19 @@ export function deriveInterviewState(
   const coverage = COVERAGE_SPECS.map((spec) =>
     spec.evaluate(events, approachSummary.selected)
   );
+  // Fixing a bug clears a blocker without earning extra testing credit.
+  const unresolved = unresolvedBugs(events);
+  if (unresolved.length > 0) {
+    coverage.unshift(
+      makeCoverageItem(
+        'after_fixed_bugs',
+        'after_coding',
+        'Resolve reported bugs',
+        'pending',
+        unresolved
+      )
+    );
+  }
   const stage = deriveStage(events, finalAssessment);
   const currentStageChecklist =
     stage === 'completed'

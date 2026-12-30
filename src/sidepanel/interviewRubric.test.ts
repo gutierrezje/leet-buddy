@@ -249,6 +249,38 @@ describe('interviewRubric evidence pipeline', () => {
     );
   });
 
+  it('counts each verification step once, equally for clean and corrected solutions', () => {
+    const walkthrough = recordInterviewEvidence(
+      createInterviewSession('pairs'),
+      [
+        { kind: 'submission_detected', snippet: 'Accepted.' },
+        { kind: 'walkthrough_example', snippet: 'Traced a duplicate pair.' },
+      ]
+    );
+    const tested = recordInterviewEvidence(walkthrough, [
+      { kind: 'manual_testing', snippet: 'Checked negatives.' },
+    ]);
+    const corrected = recordInterviewEvidence(tested, [
+      { kind: 'bug_identified', snippet: 'Wrong boundary.' },
+      { kind: 'bug_fixed', snippet: 'Corrected the boundary.' },
+    ]);
+
+    expect(computeInterviewScore(walkthrough).testing).toBe(33.33);
+    expect(computeInterviewScore(tested).testing).toBe(66.67);
+    expect(computeInterviewScore(corrected)).toEqual(
+      computeInterviewScore(tested)
+    );
+    for (const session of [tested, corrected]) {
+      const completed = session.derivedState.currentStageChecklist.filter(
+        (item) => item.status === 'done'
+      );
+      expect(completed.map((item) => item.id)).toEqual([
+        'after_walkthrough',
+        'after_tested_edges',
+      ]);
+    }
+  });
+
   it('keeps a second defect open when only one of two bugs is fixed', () => {
     const open = recordInterviewEvidence(createStrongSession(), [
       {
